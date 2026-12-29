@@ -115,6 +115,7 @@ class IntentGateOverlay(
 
     // Quran-reading widgets and timer, built only when [quranMode].
     private lateinit var quranContainer: LinearLayout
+    private lateinit var quranScroll: ScrollView
     private lateinit var btnQuranOpen: Button
     private var quranReadTimer: CountDownTimer? = null
     private var quranStarted = false
@@ -267,8 +268,10 @@ class IntentGateOverlay(
                     1f,
                 )
             }
-            val scroll = ScrollView(context).apply {
+            quranScroll = ScrollView(context).apply {
                 isFillViewport = true
+                isFocusable = false
+                isFocusableInTouchMode = false
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     0,
@@ -342,14 +345,14 @@ class IntentGateOverlay(
                 gravityValue = Gravity.RIGHT,
                 bottomPaddingDp = 0,
             ))
-            scroll.addView(
+            quranScroll.addView(
                 content,
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                 ),
             )
-            quranContainer.addView(scroll)
+            quranContainer.addView(quranScroll)
 
             btnQuranOpen = Button(context).apply {
                 textSize = 16f
@@ -384,7 +387,14 @@ class IntentGateOverlay(
         }
         root.addView(btnBack)
 
-        startCountdown(delaySeconds)
+        if (quranMode && quranPassage != null) {
+            // The reading timer replaces the gate wait: open the reading view
+            // (or the math problem when combined) immediately, so there is only
+            // one countdown instead of two stacked on top of each other.
+            onTimerElapsed()
+        } else {
+            startCountdown(delaySeconds)
+        }
         return root
     }
 
@@ -451,7 +461,10 @@ class IntentGateOverlay(
         tvAdaptiveNote?.visibility = View.GONE
         tvOfflinePrompt?.visibility = View.GONE
         quranContainer.visibility = View.VISIBLE
-        val seconds = passage.readingSeconds(quranReadSeconds)
+        quranScroll.post { quranScroll.scrollTo(0, 0) }
+        // Adaptive escalation still applies in Quran mode by extending the
+        // minimum reading time instead of adding a separate wait.
+        val seconds = passage.readingSeconds(quranReadSeconds + adaptiveBonusSeconds)
         btnQuranOpen.isEnabled = false
         btnQuranOpen.text = context.getString(
             com.defang.launcher.R.string.gate_quran_read, seconds

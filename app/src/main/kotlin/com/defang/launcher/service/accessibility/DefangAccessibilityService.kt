@@ -878,13 +878,19 @@ class DefangAccessibilityService : AccessibilityService() {
         gateKey: String,
         relaunchApp: Boolean = false,
     ) {
-        pendingGate.remove(gateKey)
-        if (activeGateKey == gateKey) activeGateKey = null
         currentGateOverlay?.cancel()
         overlayManager.dismissFullscreen()
         serviceScope.launch {
-            startSession(pkg, pattern, intent, config.sessionLimitMinutes,
-                config.cooldownMinutes, contentTrack)
+            try {
+                // Keep the gate key claimed until the session owns the package:
+                // dismissing the overlay makes the app deliver a foreground
+                // event, and dropping the claim first re-gated it in that gap.
+                startSession(pkg, pattern, intent, config.sessionLimitMinutes,
+                    config.cooldownMinutes, contentTrack)
+            } finally {
+                pendingGate.remove(gateKey)
+                if (activeGateKey == gateKey) activeGateKey = null
+            }
             if (relaunchApp) {
                 packageManager.getLaunchIntentForPackage(pkg)?.let {
                     it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

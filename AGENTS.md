@@ -40,12 +40,26 @@ On this machine (if still present): JDK 21 is under `/tmp/opencode/jdk/21`, SDK 
 `/home/ids/Android/Sdk`. `gradlew` is tracked without the executable bit; run `chmod +x gradlew`
 (or `bash ./gradlew`) and avoid committing the mode change.
 
-Install on a USB-debugging phone:
+Install on a USB-debugging phone — **personal profile only**:
 
 ```bash
 adb devices
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install --user 0 -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+**Never install, launch, or grant permissions for Defang in the Work profile.** The user's phone
+has a Work profile (often user 10). A plain `adb install -r` can propagate the package to every
+user, so always pass `--user 0` and verify afterwards:
+
+```bash
+adb shell pm list packages --user 10 | grep defang   # must be empty
+```
+
+Target user 0 for adb permission/appop/secure-settings commands too (e.g. `adb shell appops set
+--user 0 ...`, `adb shell pm grant --user 0 ...`). If Defang ever lands in the Work profile,
+uninstall it there immediately: `adb shell pm uninstall --user 10 com.defang.launcher.debug`
+(and confirm the work profile has no Defang accessibility service bound in `dumpsys
+accessibility`).
 
 ## Behavior notes that matter for changes
 

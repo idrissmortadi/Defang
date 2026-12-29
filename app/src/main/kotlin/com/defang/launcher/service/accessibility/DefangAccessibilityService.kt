@@ -70,7 +70,8 @@ import javax.inject.Inject
  * 5. When session timer expires → cancel HUD, show EndCardOverlay.
  *    a. User requests extension (with friction) → add 10 min, mark extension used.
  *    b. User taps "Go home" → dismiss end card, go to launcher, start cool-down.
- * 6. User navigates away from watched app mid-session → end session in DB.
+ * 6. User switches to another app or Home mid-session → pause; returning within
+ *    the grace window resumes, otherwise the session ends in DB at the pause.
  */
 @AndroidEntryPoint
 class DefangAccessibilityService : AccessibilityService() {
@@ -110,7 +111,7 @@ class DefangAccessibilityService : AccessibilityService() {
     private var currentCooldownOverlay: CooldownOverlay? = null
     private var extensionUsedThisSession = false
 
-    // Session pause (issue #60). Screen-off, Home and leaving an evasive app
+    // Session pause (issue #60). Screen-off, Home and switching to another app
     // pause the session instead of counting it as use. Coming back within
     // PAUSE_GRACE_MS resumes without a new gate; otherwise the session ends at
     // the moment it was paused. pausedTotalMs is the closed pause time of the
@@ -352,13 +353,10 @@ class DefangAccessibilityService : AccessibilityService() {
         if (current in EVASIVE_WINDOW_ONLY_PACKAGES && topPkg != current && !isTransientOverlay(topPkg)) {
             // The evasive app lost focus. It sends no events of its own, so
             // without this its session ran until some other app sent one —
-            // hours, or overnight (issue #60).
-            if (topPkg == packageName) {
-                serviceScope.launch { pauseSession("evasive app left for launcher") }
-            } else if (pendingEndJob == null && pausedAtMs == null && current != null) {
-                Log.d(TAG, "windowsPoll $current lost focus to $topPkg")
-                scheduleSessionEnd(current)
-            }
+            // hours, or overnight (issue #60). Pause, not end, so a brief trip
+            // to another app and back resumes without re-gating.
+            Log.d(TAG, "windowsPoll $current lost focus to $topPkg")
+            serviceScope.launch { pauseSession("evasive app left for $topPkg") }
             return
         }
         if (topPkg == packageName || topPkg !in EVASIVE_WINDOW_ONLY_PACKAGES) return
@@ -514,17 +512,16 @@ class DefangAccessibilityService : AccessibilityService() {
         // Lock screen / biometrics windows fire at screen-off. While paused and
         // locked they are not the user leaving the app; unlock decides.
         if (pausedAtMs != null && !isScreenUsable()) return
-        // Navigating away from whatever we were watching — debounce the
-        // teardown rather than ending immediately. A share sheet, camera/media
-        // picker, permission dialog, etc. surfacing mid-session delivers a real
-        // TYPE_WINDOW_STATE_CHANGED for a different package too; ending right
-        // away tears the session down and re-arms the gate the instant it
-        // returns. If the watched package comes back to the foreground within
-        // the grace window, cancelPendingSessionEnd() (called below and from
-        // handleBrowserUrl) drops this and the session survives.
+        // Switching away from whatever we were watching pauses the session
+        // instead of ending it. A share sheet, camera/media picker, another app
+        // (e.g. sharing a link via WhatsApp), etc. would otherwise tear the
+        // session down and re-arm the gate — including adaptive-gate escalation
+        // — the instant the user returns. Returning within PAUSE_GRACE_MS
+        // resumes the session; otherwise the pause expires and ends the row at
+        // the pause moment.
         val leavingPkg = currentWatchedPackage
         if (pkg != leavingPkg && leavingPkg != null) {
-            scheduleSessionEnd(leavingPkg)
+            pauseSession("left for $pkg")
         }
 
         // Browser: delegate to URL-based logic
@@ -1394,6 +1391,9 @@ class DefangAccessibilityService : AccessibilityService() {
         serviceScope.launch { recordSession.saveProgress(sessionId, pausedAt, pausedBefore) }
         cancelPendingSessionEnd()
         currentTimerOverlay?.pause()
+        // The HUD is an app-wide overlay; don't float a frozen timer over the
+        // app the user switched to or the Home screen.
+        overlayManager.dismissHud()
         pauseExpiryJob?.cancel()
         pauseExpiryJob = serviceScope.launch {
             delay(PAUSE_GRACE_MS)
@@ -1415,6 +1415,7 @@ class DefangAccessibilityService : AccessibilityService() {
         Log.d(TAG, "resume session pkg=$currentWatchedPackage pausedTotalMs=$pausedTotalMs")
         currentSessionId?.let { recordSession.saveProgress(it, now, pausedTotalMs) }
         currentTimerOverlay?.resume()
+        currentTimerOverlay?.let { overlayManager.showHud(it.view) }
         grayscale.enable()
     }
 

@@ -1,0 +1,79 @@
+# AGENTS.md
+
+Guidance for coding agents working on Defang (Android launcher, Kotlin + Jetpack Compose).
+
+Also read [CLAUDE.md](CLAUDE.md): never squash-merge the `weblate` branch.
+
+## Layout
+
+- `app/src/main/kotlin/com/defang/launcher/` — single app module.
+  - `service/accessibility/DefangAccessibilityService.kt` — core runtime: foreground detection, gates, sessions, pause/resume, cooldowns, adaptive gate escalation.
+  - `service/overlay/` — fullscreen gates, session HUD, end card, cooldown; drawn as accessibility overlays.
+  - `service/accessibility/SessionRecovery.kt` — pure decision logic for a session left open after process death.
+  - `data/` — Room DB (`local/db`, exported schemas in `app/schemas/`), DataStore prefs, repositories.
+  - `domain/` — models and use cases.
+  - `ui/` — launcher, onboarding, settings (Compose).
+  - `util/` — helpers (browser URL extraction, math problems, grayscale, etc.).
+- `app/src/test/` — JVM unit tests (`./gradlew testDebugUnitTest`); some use Robolectric.
+- `docs/`, `fastlane/`, `README.md`, `defang-launcher-prd.md` — product/build docs.
+
+## Build and test
+
+Requires **JDK 21** (JDK 27 may not work with Gradle 8.13), Android SDK with `platforms;android-35` and `build-tools;35.0.0`.
+
+```bash
+# one-time local setup (local.properties is gitignored)
+printf 'sdk.dir=/path/to/Android/Sdk\n' > local.properties
+
+export JAVA_HOME=/path/to/jdk-21
+export ANDROID_HOME=/path/to/Android/Sdk
+
+./gradlew testDebugUnitTest --console=plain   # unit tests
+./gradlew assembleDebug --console=plain       # debug APK
+```
+
+Debug APK: `app/build/outputs/apk/debug/app-debug.apk`. Debug builds use application ID
+`com.defang.launcher.debug`, so they install alongside a release build of Defang (with separate
+app data and separately enabled accessibility/notification permissions).
+
+On this machine (if still present): JDK 21 is under `/tmp/opencode/jdk/21`, SDK at
+`/home/ids/Android/Sdk`. `gradlew` is tracked without the executable bit; run `chmod +x gradlew`
+(or `bash ./gradlew`) and avoid committing the mode change.
+
+Install on a USB-debugging phone:
+
+```bash
+adb devices
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Behavior notes that matter for changes
+
+- **Sessions and pause** (`DefangAccessibilityService`): screen-off, Home, and switching to another
+  app pause an active session instead of ending it. Returning to the same watched app/site within
+  `PAUSE_GRACE_MS` (5 min) resumes the remaining time without showing the gate or bumping adaptive
+  escalation. After the grace, the session ends at the pause moment (paused time is stored in
+  `sessions.pausedMs` and excluded from usage). Leaving a watched browser page for a different
+  (blocked or unblocked) URL in the same browser still ends the session immediately.
+- **Adaptive gate** (`AdaptiveGateRepository`): records every gate *shown*; reopening the same
+  gate key within 20 min raises wait time by `adaptiveGateStrength` seconds per level, decaying over
+  time. It is keyed by package name for apps and watch pattern for sites.
+- **Browser sites** are matched from the address bar via `BrowserUrlExtractor`; `currentWatchedPattern`
+  is the watch key and cool-downs are stored on `WatchedUrlEntity`. Built-in adult domains are a
+  fallback unless disabled.
+- **Room schema changes** require a DB version bump, a migration, and a committed schema JSON in
+  `app/schemas/` plus a migration test (`DefangDatabaseMigrationTest`). Never ship a schema change
+  without a migration test.
+- Gates/overlays are accessibility windows over the watched app; `grayscale` is enabled while a
+  gate/session is active and disabled on Home/leaving/end.
+- Keep user-facing strings in `app/src/main/res/values/strings.xml` (translations in `values-*`);
+  shipped locales are listed in `app/build.gradle.kts` (`resourceConfigurations`).
+
+## Conventions
+
+- Kotlin official style, 4-space indentation, comments explain *why* (often referencing issue
+  numbers and observed device behavior).
+- Tests are plain JUnit (some Robolectric); name tests with backticks. Pure logic is extracted into
+  small objects (e.g. `SessionRecovery`) so it can be tested without an Android service.
+- Don't commit `local.properties`, `build/`, APKs, or signing secrets.
+- Upstream repo is `upstream` (`Scandiking/Defang`); this fork's origin is the user's GitHub account.

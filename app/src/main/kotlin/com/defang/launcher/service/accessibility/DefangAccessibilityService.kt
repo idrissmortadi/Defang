@@ -737,12 +737,12 @@ class DefangAccessibilityService : AccessibilityService() {
 
             val opensToday = getTodayOpenCount.count()
             val personalLine = personalTidbit(pkg, pattern, config.appLabel)
-            // Pick the random ayah off the main thread the first time; the
-            // bundled corpus is preloaded when the service connects.
-            val quranVerse = if (quranEnabled) {
+            // Pick the random Muyassar passage off the main thread the first
+            // time; the bundled corpus is preloaded when the service connects.
+            val quranPassage = if (quranEnabled) {
                 withContext(Dispatchers.IO) { quranRepo.random() }
             } else null
-            val quranMode = quranVerse != null
+            val quranMode = quranPassage != null
             currentGateOverlay = IntentGateOverlay(
                 context = this@DefangAccessibilityService.withAppLanguage(),
                 contentTrack = contentTrack,
@@ -757,7 +757,7 @@ class DefangAccessibilityService : AccessibilityService() {
                 mathMode = mathMode,
                 mathDifficulty = mathDifficulty,
                 quranMode = quranMode,
-                quranVerse = quranVerse,
+                quranPassage = quranPassage,
                 quranReadSeconds = quranReadSeconds,
                 onTimerFinished = {
                     // Re-assert grayscale the moment the wait ends, while the gate

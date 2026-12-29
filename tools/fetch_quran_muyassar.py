@@ -5,8 +5,14 @@ Sources (fetched once at dev time; the app itself never touches the network):
 - Arabic Quran text (Uthmani): Quran.com API v4 /quran/verses/uthmani
 - Tafsir: التفسير الميسر (Tafsir Muyassar, resource id 16) via Quran.com API v4
 
-Output format: one verse per line, tab-separated:
-  verse_key \t surah_name_ar \t arabic_verse \t tafsir_text
+The unit is a Tafsir al-Muyassar passage: the one or more consecutive ayat that
+share a single tafsir entry. The API's by_chapter listing returns one entry per
+passage, keyed by its first ayah; a passage runs until the verse before the next
+passage's first ayah (or the end of the surah). This keeps ayat and their tafsir
+together instead of showing an isolated fragment.
+
+Output format: one passage per line, tab-separated:
+  start_key \t end_key \t surah_name_ar \t ayat_joined_by_U+001F \t tafsir_text
 HTML tags and entities in the tafsir are stripped, whitespace normalized.
 """
 import html
@@ -20,6 +26,7 @@ import requests
 API = "https://api.quran.com/api/v4"
 TAFSIR_ID = 16
 OUT = Path(__file__).resolve().parent.parent / "app/src/main/assets/quran_muyassar.tsv"
+AYAH_SEP = "\u001f"
 
 
 def get(path, **params):
@@ -34,49 +41,62 @@ def clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def fetch_chapter(n: int):
-    verses = get("/quran/verses/uthmani", chapter_number=n)["verses"]
-    # by_chapter paginates (10/page by default) and omits verses whose tafsir is
-    # grouped under an earlier verse in the same passage; missing ones are filled
-    # in from /by_ayah below.
-    tafsirs = get(f"/tafsirs/{TAFSIR_ID}/by_chapter/{n}", per_page=300)["tafsirs"]
-    tmap = {t["verse_key"]: clean(t["text"]) for t in tafsirs}
-    return [(v["verse_key"], clean(v["text_uthmani"]), tmap.get(v["verse_key"], "")) for v in verses]
+def ayah_key(number: int, ayah: int) -> str:
+    return f"{number}:{ayah}"
 
 
-def fetch_tafsir_by_ayah(key: str):
-    return key, clean(get(f"/tafsirs/{TAFSIR_ID}/by_ayah/{key}")["tafsir"].get("text", ""))
+def fetch_chapter(number: int):
+    verses = get("/quran/verses/uthmani", chapter_number=number)["verses"]
+    verses_by_ayah = {}
+    for v in verses:
+        _, ayah = v["verse_key"].split(":")
+        verses_by_ayah[int(ayah)] = clean(v["text_uthmani"])
+    last_ayah = max(verses_by_ayah)
+
+    # Paginated 10/page by default; one chapter has up to 286 ayat.
+    entries = get(f"/tafsirs/{TAFSIR_ID}/by_chapter/{number}", per_page=300)["tafsirs"]
+    entries.sort(key=lambda e: int(e["verse_key"].split(":")[1]))
+    starts = [int(e["verse_key"].split(":")[1]) for e in entries]
+
+    passages = []
+    for i, entry in enumerate(entries):
+        start = starts[i]
+        end = starts[i + 1] - 1 if i + 1 < len(entries) else last_ayah
+        ayat = [verses_by_ayah[a] for a in range(start, end + 1)]
+        tafsir = clean(entry["text"])
+        if not tafsir:
+            raise SystemExit(f"missing tafsir for {number}:{start}")
+        passages.append((number, start, end, ayat, tafsir))
+
+    covered = sum(len(p[3]) for p in passages)
+    if covered != len(verses):
+        raise SystemExit(f"chapter {number}: passages cover {covered}/{len(verses)} ayat")
+    return passages
 
 
 def main():
     chapters = get("/chapters", language="ar")["chapters"]
     names = {c["id"]: c["name_arabic"] for c in chapters}
-    by_chapter = {}
+    all_passages = []
     with ThreadPoolExecutor(max_workers=8) as ex:
-        for n, rows in enumerate(ex.map(fetch_chapter, range(1, 115)), start=1):
-            by_chapter[n] = rows
+        for number, passages in enumerate(ex.map(fetch_chapter, range(1, 115)), start=1):
+            surah = names[number]
+            for num, start, end, ayat, tafsir in passages:
+                all_passages.append((
+                    ayah_key(num, start), ayah_key(num, end), surah, AYAH_SEP.join(ayat), tafsir
+                ))
 
-    missing = [key for rows in by_chapter.values() for key, _, tafsir in rows if not tafsir]
-    print(f"missing after by_chapter: {len(missing)}", file=sys.stderr)
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        fixed = dict(ex.map(fetch_tafsir_by_ayah, missing))
-
-    out = []
-    for n in range(1, 115):
-        surah = names[n]
-        for key, verse, tafsir in by_chapter[n]:
-            tafsir = tafsir or fixed.get(key, "")
-            if not tafsir:
-                raise SystemExit(f"missing tafsir for {key}")
-            out.append((key, surah, verse, tafsir))
-
-    out.sort(key=lambda r: tuple(int(x) for x in r[0].split(":")))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with OUT.open("w", encoding="utf-8") as f:
-        for fields in out:
-            assert all("\t" not in x and "\n" not in x and "\r" not in x for x in fields)
-            f.write("\t".join(fields) + "\n")
-    print(f"wrote {len(out)} verses to {OUT}", file=sys.stderr)
+        for start, end, surah, ayat, tafsir in all_passages:
+            for ayah in ayat.split(AYAH_SEP):
+                assert all(
+                    "\t" not in x and "\n" not in x and "\r" not in x
+                    for x in (start, end, surah, ayah, tafsir)
+                )
+            f.write("\t".join((start, end, surah, ayat, tafsir)) + "\n")
+    total_ayat = sum(len(p[3].split(AYAH_SEP)) for p in all_passages)
+    print(f"wrote {len(all_passages)} passages covering {total_ayat} ayat to {OUT}", file=sys.stderr)
 
 
 if __name__ == "__main__":

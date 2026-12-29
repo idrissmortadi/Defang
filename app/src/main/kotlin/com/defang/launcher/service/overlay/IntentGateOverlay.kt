@@ -10,11 +10,12 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.defang.launcher.domain.model.ContentTrack
-import com.defang.launcher.domain.model.QuranVerse
+import com.defang.launcher.domain.model.QuranPassage
 import com.defang.launcher.util.MathProblem
 import com.defang.launcher.util.MathProblemGenerator
 import com.defang.launcher.util.TidbitSelector
@@ -80,12 +81,13 @@ class IntentGateOverlay(
     private val mathMode: Boolean = false,
     private val mathDifficulty: Int = MathProblemGenerator.DEFAULT_LEVEL,
     // Personal Quran reflection unlock: after the countdown (and after the math
-    // problem when both are enabled), show one random ayah with its simple
-    // tafsir; the Open button activates only after [quranReadSeconds] of reading.
-    // Like math it is hosted in this overlay, so it works for websites too and
-    // combines with NFC/QR (read first, then scan/tap).
+    // problem when both are enabled), show one random Muyassar passage with its
+    // simple tafsir; the Open button activates only after the passage's reading
+    // time (at least [quranReadSeconds], scaled by length). Like math it is hosted
+    // in this overlay, so it works for websites too and combines with NFC/QR
+    // (read first, then scan/tap).
     private val quranMode: Boolean = false,
-    private val quranVerse: QuranVerse? = null,
+    private val quranPassage: QuranPassage? = null,
     private val quranReadSeconds: Int = 10,
     private val onTimerFinished: () -> Unit,
     private val onIntentDeclared: (intent: String?) -> Unit,
@@ -98,6 +100,8 @@ class IntentGateOverlay(
     private var unlocked = false
     private lateinit var tvCountdown: TextView
     private lateinit var tvTidbit: TextView
+    private var tvAdaptiveNote: TextView? = null
+    private var tvOfflinePrompt: TextView? = null
     private lateinit var tvSlideHint: TextView
     private lateinit var slideToOpen: SlideToOpenView
 
@@ -163,7 +167,7 @@ class IntentGateOverlay(
         // not just after the countdown, since the extra wait is already baked
         // into [delaySeconds] from the start.
         if (adaptiveBonusSeconds > 0) {
-            val tvAdaptiveNote = TextView(context).apply {
+            tvAdaptiveNote = TextView(context).apply {
                 text = context.getString(
                     com.defang.launcher.R.string.gate_adaptive_note, adaptiveBonusSeconds
                 )
@@ -177,7 +181,7 @@ class IntentGateOverlay(
 
         // Offline prompt — the real-world alternative, before the unlock
         if (offlinePrompt != null) {
-            val tvPrompt = TextView(context).apply {
+            tvOfflinePrompt = TextView(context).apply {
                 text = context.getString(
                     com.defang.launcher.R.string.gate_offline_suggestion, offlinePrompt
                 )
@@ -187,7 +191,7 @@ class IntentGateOverlay(
                 setPadding(0, 0, 0, 64)
                 setLineSpacing(0f, 1.3f)
             }
-            root.addView(tvPrompt)
+            root.addView(tvOfflinePrompt)
         }
 
         // Slide-to-open — hidden until the countdown ends. Sliding the thumb to
@@ -249,9 +253,11 @@ class IntentGateOverlay(
         }
 
         // Quran reflection section — hidden until the countdown (and math, if
-        // enabled) is done. Scrollable because some ayat/tafsir are long.
-        val verse = quranVerse
-        if (quranMode && verse != null) {
+        // enabled) is done. Scrollable because some passages are long; the
+        // container takes the remaining height so the Open/Back buttons stay on
+        // screen regardless of passage size.
+        val passage = quranPassage
+        if (quranMode && passage != null) {
             quranContainer = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 visibility = View.GONE
@@ -262,6 +268,7 @@ class IntentGateOverlay(
                 )
             }
             val scroll = ScrollView(context).apply {
+                isFillViewport = true
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     0,
@@ -272,42 +279,76 @@ class IntentGateOverlay(
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, 0, 0, (12 * density).toInt())
             }
-            content.addView(TextView(context).apply {
-                text = context.getString(
-                    com.defang.launcher.R.string.gate_quran_reference,
-                    verse.surahName,
-                    verse.key,
-                )
-                textSize = 14f
-                setTextColor(Color.rgb(150, 150, 150))
-                gravity = Gravity.CENTER
-                setPadding(0, 0, 0, (16 * density).toInt())
-            })
-            content.addView(TextView(context).apply {
-                text = verse.arabic
-                textSize = 24f
-                setTextColor(Color.rgb(232, 232, 232))
-                gravity = Gravity.CENTER
-                textDirection = View.TEXT_DIRECTION_RTL
-                setLineSpacing(0f, 1.5f)
-                setPadding(0, 0, 0, (24 * density).toInt())
-            })
-            content.addView(TextView(context).apply {
-                text = context.getString(com.defang.launcher.R.string.gate_quran_tafsir_label)
-                textSize = 14f
-                setTextColor(Color.rgb(160, 125, 74))
-                gravity = Gravity.CENTER
-                setPadding(0, 0, 0, (8 * density).toInt())
-            })
-            content.addView(TextView(context).apply {
-                text = verse.tafsir
-                textSize = 18f
-                setTextColor(Color.rgb(200, 200, 200))
-                gravity = Gravity.RIGHT
+            fun textRow(
+                text: String,
+                sizeSp: Float,
+                color: Int,
+                gravityValue: Int,
+                bottomPaddingDp: Int,
+            ): TextView = TextView(context).apply {
+                this.text = text
+                textSize = sizeSp
+                setTextColor(color)
+                gravity = gravityValue
                 textDirection = View.TEXT_DIRECTION_RTL
                 setLineSpacing(0f, 1.4f)
-            })
-            scroll.addView(content)
+                setPadding(0, 0, 0, (bottomPaddingDp * density).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+            }
+
+            content.addView(textRow(
+                text = if (passage.key == passage.endKey) {
+                    context.getString(
+                        com.defang.launcher.R.string.gate_quran_reference,
+                        passage.surahName,
+                        passage.key,
+                    )
+                } else {
+                    context.getString(
+                        com.defang.launcher.R.string.gate_quran_reference_range,
+                        passage.surahName,
+                        passage.key,
+                        passage.endKey,
+                    )
+                },
+                sizeSp = 14f,
+                color = Color.rgb(150, 150, 150),
+                gravityValue = Gravity.CENTER,
+                bottomPaddingDp = 16,
+            ))
+            passage.ayat.forEach { ayah ->
+                content.addView(textRow(
+                    text = ayah,
+                    sizeSp = 24f,
+                    color = Color.rgb(232, 232, 232),
+                    gravityValue = Gravity.CENTER,
+                    bottomPaddingDp = 16,
+                ))
+            }
+            content.addView(textRow(
+                text = context.getString(com.defang.launcher.R.string.gate_quran_tafsir_label),
+                sizeSp = 14f,
+                color = Color.rgb(160, 125, 74),
+                gravityValue = Gravity.CENTER,
+                bottomPaddingDp = 8,
+            ))
+            content.addView(textRow(
+                text = passage.tafsir,
+                sizeSp = 18f,
+                color = Color.rgb(200, 200, 200),
+                gravityValue = Gravity.RIGHT,
+                bottomPaddingDp = 0,
+            ))
+            scroll.addView(
+                content,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
             quranContainer.addView(scroll)
 
             btnQuranOpen = Button(context).apply {
@@ -382,7 +423,7 @@ class IntentGateOverlay(
             tvMathQuestion.visibility = View.VISIBLE
             tvMathEntry.visibility = View.VISIBLE
             mathKeypad.visibility = View.VISIBLE
-        } else if (quranMode && quranVerse != null) {
+        } else if (quranMode && quranPassage != null) {
             revealQuran()
         } else if (nfcMode || qrMode) {
             // service handles the unlock
@@ -393,18 +434,30 @@ class IntentGateOverlay(
         onTimerFinished()
     }
 
-    /** Reveals the verse + tafsir and starts the reading timer for the Open button. */
+    /**
+     * Reveals the passage + tafsir and starts its reading timer for the Open
+     * button. Gate chrome is hidden so a long passage gets the full scrollable
+     * area and the Open/Back buttons remain reachable.
+     */
     private fun revealQuran() {
-        if (!quranMode || quranVerse == null || quranStarted) return
+        val passage = quranPassage
+        if (!quranMode || passage == null || quranStarted) return
         quranStarted = true
         quranReadingDone = false
+        tvTidbit.visibility = View.GONE
+        tvCountdown.visibility = View.GONE
+        tvSlideHint.visibility = View.GONE
+        slideToOpen.visibility = View.GONE
+        tvAdaptiveNote?.visibility = View.GONE
+        tvOfflinePrompt?.visibility = View.GONE
         quranContainer.visibility = View.VISIBLE
+        val seconds = passage.readingSeconds(quranReadSeconds)
         btnQuranOpen.isEnabled = false
         btnQuranOpen.text = context.getString(
-            com.defang.launcher.R.string.gate_quran_read, quranReadSeconds
+            com.defang.launcher.R.string.gate_quran_read, seconds
         )
         quranReadTimer?.cancel()
-        quranReadTimer = object : CountDownTimer(quranReadSeconds * 1000L, 1000L) {
+        quranReadTimer = object : CountDownTimer(seconds * 1000L, 1000L) {
             override fun onTick(millisUntilFinished: Long) {
                 val remaining = ((millisUntilFinished + 999) / 1000).toInt()
                 btnQuranOpen.text = context.getString(
@@ -496,7 +549,7 @@ class IntentGateOverlay(
         val value = typedAnswer.toString().toIntOrNull() ?: return
         if (value == mathProblem.answer) {
             if (timerDone && !unlocked && !quranStarted) {
-                if (quranMode && quranVerse != null) {
+                if (quranMode && quranPassage != null) {
                     // Combined with Quran unlock: the problem only reveals the
                     // reading step; Open still waits for the reading timer.
                     tvMathQuestion.visibility = View.GONE

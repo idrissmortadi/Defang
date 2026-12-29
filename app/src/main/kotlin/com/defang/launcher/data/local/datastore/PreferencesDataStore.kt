@@ -239,6 +239,26 @@ class PreferencesDataStore @Inject constructor(
             level.coerceIn(MathProblemGenerator.MIN_LEVEL, MathProblemGenerator.MAX_LEVEL)
     }
 
+    // ── Quran reflection unlock (personal) ────────────────────────────────────
+    // Show a random Quran verse with its Tafsir al-Muyassar after the gate wait
+    // and require reading it for a configurable time before the Open button
+    // activates. Standalone in place of the slide/math, or combined with math
+    // (solve first, then read) and NFC/QR (read first, then scan/tap).
+    private val KEY_QURAN_ENABLED      = booleanPreferencesKey("quran_unlock_enabled")
+    private val KEY_QURAN_READ_SECONDS = intPreferencesKey("quran_read_seconds")
+
+    val quranUnlockEnabled: Flow<Boolean> = store.data.map { it[KEY_QURAN_ENABLED] ?: false }
+    val quranReadSeconds: Flow<Int> = store.data.map {
+        (it[KEY_QURAN_READ_SECONDS] ?: QURAN_READ_DEFAULT_SECONDS)
+            .coerceIn(QURAN_READ_MIN_SECONDS, QURAN_READ_MAX_SECONDS)
+    }
+
+    suspend fun setQuranUnlockEnabled(on: Boolean) = store.edit { it[KEY_QURAN_ENABLED] = on }
+    suspend fun setQuranReadSeconds(seconds: Int) = store.edit {
+        it[KEY_QURAN_READ_SECONDS] =
+            seconds.coerceIn(QURAN_READ_MIN_SECONDS, QURAN_READ_MAX_SECONDS)
+    }
+
     // ── Adaptive gate threshold (issue #16) ───────────────────────────────────
     // ── Personal lines ───────────────────────────────────────────────────────
     // Opt-in: gate/end card/cooldown sometimes state the user's own numbers
@@ -366,5 +386,11 @@ class PreferencesDataStore @Inject constructor(
 
     suspend fun setLetterRailXOffsetDp(offsetDp: Int) = store.edit {
         it[KEY_LETTER_RAIL_X_OFFSET] = offsetDp.coerceIn(0, 32)
+    }
+
+    companion object {
+        const val QURAN_READ_MIN_SECONDS = 5
+        const val QURAN_READ_MAX_SECONDS = 60
+        const val QURAN_READ_DEFAULT_SECONDS = 10
     }
 }

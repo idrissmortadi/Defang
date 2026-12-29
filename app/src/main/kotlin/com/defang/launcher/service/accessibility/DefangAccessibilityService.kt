@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.defang.launcher.data.local.datastore.PreferencesDataStore
 import com.defang.launcher.data.repository.AdaptiveGateRepository
 import com.defang.launcher.data.repository.AppConfigRepository
+import com.defang.launcher.data.repository.QuranRepository
 import com.defang.launcher.data.repository.WatchedUrlRepository
 import com.defang.launcher.domain.model.AppConfig
 import com.defang.launcher.domain.model.AppTier
@@ -53,6 +54,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -88,6 +90,7 @@ class DefangAccessibilityService : AccessibilityService() {
     @Inject lateinit var browserUrlExtractor: BrowserUrlExtractor
     @Inject lateinit var watchedUrlRepo: WatchedUrlRepository
     @Inject lateinit var adaptiveGateRepo: AdaptiveGateRepository
+    @Inject lateinit var quranRepo: QuranRepository
     @Inject lateinit var grayscale: GrayscaleController
     @Inject lateinit var prefs: PreferencesDataStore
 
@@ -298,6 +301,7 @@ class DefangAccessibilityService : AccessibilityService() {
         }
 
         lastUsageEventQueryMs = System.currentTimeMillis()
+        serviceScope.launch(Dispatchers.IO) { quranRepo.preload() }
         foregroundPollJob = serviceScope.launch { pollForegroundAppLoop() }
         heartbeatJob?.cancel()
         heartbeatJob = serviceScope.launch { sessionHeartbeatLoop() }
@@ -695,17 +699,22 @@ class DefangAccessibilityService : AccessibilityService() {
             val qrImmediate = qrEnabled && qrScanMode == QrScanMode.IMMEDIATE
 
             // Math-problem unlock — combines with NFC and/or QR (solve it, then
-            // scan/tap) or stands alone. No hardware and no handoff of its own, so
-            // it needs no app-only guard and covers browser-URL gates too.
+            // scan/tap), with the Quran unlock (solve first, then read), or stands
+            // alone. No hardware and no handoff of its own, so it needs no
+            // app-only guard and covers browser-URL gates too.
             val mathMode = prefs.mathUnlockEnabled.first()
             val mathDifficulty = prefs.mathDifficulty.first()
 
+            // Personal Quran reflection unlock — same overlay-hosted model as math.
+            val quranEnabled = prefs.quranUnlockEnabled.first()
+            val quranReadSeconds = prefs.quranReadSeconds.first()
+
             // Bypass mode: no countdown, no overlay — cover the screen with the
             // scanner straight away. Grayscale stays on so the feed never flashes.
-            // Impossible when combined with math (nothing would host the problem);
-            // the settings side already forces AFTER_COUNTDOWN in that case, this
-            // is the defensive backstop.
-            if (qrImmediate && !mathMode) {
+            // Impossible when combined with math or Quran reading (nothing would
+            // host them); the settings side already forces AFTER_COUNTDOWN in that
+            // case, this is the defensive backstop.
+            if (qrImmediate && !mathMode && !quranEnabled) {
                 grayscale.enable()
                 activeGateKey = gateKey
                 handOffToQrUnlock(pkg, pattern, config, contentTrack, gateKey)
@@ -728,6 +737,12 @@ class DefangAccessibilityService : AccessibilityService() {
 
             val opensToday = getTodayOpenCount.count()
             val personalLine = personalTidbit(pkg, pattern, config.appLabel)
+            // Pick the random ayah off the main thread the first time; the
+            // bundled corpus is preloaded when the service connects.
+            val quranVerse = if (quranEnabled) {
+                withContext(Dispatchers.IO) { quranRepo.random() }
+            } else null
+            val quranMode = quranVerse != null
             currentGateOverlay = IntentGateOverlay(
                 context = this@DefangAccessibilityService.withAppLanguage(),
                 contentTrack = contentTrack,
@@ -741,15 +756,18 @@ class DefangAccessibilityService : AccessibilityService() {
                 qrMode = qrAfterCountdown,
                 mathMode = mathMode,
                 mathDifficulty = mathDifficulty,
+                quranMode = quranMode,
+                quranVerse = quranVerse,
+                quranReadSeconds = quranReadSeconds,
                 onTimerFinished = {
                     // Re-assert grayscale the moment the wait ends, while the gate
                     // still fully covers the screen, so the feed is already gray
                     // when the app reveals it — no color flash on the way in.
                     serviceScope.launch { grayscale.enable() }
-                    // When math is also enabled, the overlay reveals the keypad
-                    // instead (see IntentGateOverlay.onTimerElapsed) and the
-                    // handoff below waits for a correct answer via onIntentDeclared.
-                    if (!mathMode) {
+                    // When math or Quran is enabled, the overlay hosts that step
+                    // (see IntentGateOverlay.onTimerElapsed) and the handoff below
+                    // waits for onIntentDeclared once it is completed.
+                    if (!mathMode && !quranMode) {
                         if (nfcMode) {
                             handOffToNfcUnlock(pkg, pattern, config, contentTrack, gateKey)
                         } else if (qrAfterCountdown) {
@@ -758,12 +776,12 @@ class DefangAccessibilityService : AccessibilityService() {
                     }
                 },
                 onIntentDeclared = { intent ->
-                    // A correct math answer, combined with NFC/QR, triggers the
-                    // handoff rather than completing the gate directly.
+                    // Overlay-hosted steps (math and/or Quran reading) combined with
+                    // NFC/QR trigger the handoff rather than completing directly.
                     when {
-                        mathMode && nfcMode ->
+                        (mathMode || quranMode) && nfcMode ->
                             handOffToNfcUnlock(pkg, pattern, config, contentTrack, gateKey)
-                        mathMode && qrAfterCountdown ->
+                        (mathMode || quranMode) && qrAfterCountdown ->
                             handOffToQrUnlock(pkg, pattern, config, contentTrack, gateKey)
                         else ->
                             completeGateUnlock(pkg, pattern, intent, config, contentTrack, gateKey)
@@ -773,7 +791,7 @@ class DefangAccessibilityService : AccessibilityService() {
             )
             overlayManager.showFullscreen(currentGateOverlay!!.view)
             activeGateKey = gateKey
-            Log.d(TAG, "gate overlay shown for $gateKey (nfc=$nfcMode qr=$qrAfterCountdown math=$mathMode)")
+            Log.d(TAG, "gate overlay shown for $gateKey (nfc=$nfcMode qr=$qrAfterCountdown math=$mathMode quran=$quranMode)")
         }
     }
 

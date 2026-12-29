@@ -51,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.defang.launcher.R
+import com.defang.launcher.data.local.datastore.PreferencesDataStore
 import com.defang.launcher.domain.model.HomeScreenMode
 import com.defang.launcher.domain.model.QrScanMode
 import com.defang.launcher.service.nfc.NfcUnlock
@@ -147,6 +148,8 @@ class SettingsActivity : ComponentActivity() {
                         val hasCamera = remember { QrUnlock.hasCamera(this) }
                         val mathEnabled by globalVm.mathUnlockEnabled.collectAsStateWithLifecycle()
                         val mathDifficulty by globalVm.mathDifficulty.collectAsStateWithLifecycle()
+                        val quranEnabled by globalVm.quranUnlockEnabled.collectAsStateWithLifecycle()
+                        val quranReadSeconds by globalVm.quranReadSeconds.collectAsStateWithLifecycle()
                         val adaptiveEnabled by globalVm.adaptiveGateEnabled.collectAsStateWithLifecycle()
                         val personalOn by globalVm.personalTidbitsEnabled.collectAsStateWithLifecycle()
                         val adaptiveStrength by globalVm.adaptiveGateStrength.collectAsStateWithLifecycle()
@@ -190,6 +193,10 @@ class SettingsActivity : ComponentActivity() {
                             onMathEnabledChange = globalVm::setMathUnlockEnabled,
                             mathDifficulty = mathDifficulty,
                             onMathDifficultyChange = globalVm::setMathDifficulty,
+                            quranEnabled = quranEnabled,
+                            onQuranEnabledChange = globalVm::setQuranUnlockEnabled,
+                            quranReadSeconds = quranReadSeconds,
+                            onQuranReadSecondsChange = globalVm::setQuranReadSeconds,
                             adaptiveEnabled = adaptiveEnabled,
                             personalOn = personalOn,
                             onPersonalChange = globalVm::setPersonalTidbitsEnabled,
@@ -395,6 +402,10 @@ private fun SettingsMenuScreen(
     onMathEnabledChange: (Boolean) -> Unit,
     mathDifficulty: Int,
     onMathDifficultyChange: (Int) -> Unit,
+    quranEnabled: Boolean,
+    onQuranEnabledChange: (Boolean) -> Unit,
+    quranReadSeconds: Int,
+    onQuranReadSecondsChange: (Int) -> Unit,
     adaptiveEnabled: Boolean,
     personalOn: Boolean,
     onPersonalChange: (Boolean) -> Unit,
@@ -540,6 +551,8 @@ private fun SettingsMenuScreen(
         stringResource(R.string.settings_qr_why_body)
     val mathWhy = stringResource(R.string.settings_math_why_title) to
         stringResource(R.string.settings_math_why_body)
+    val quranWhy = stringResource(R.string.settings_quran_why_title) to
+        stringResource(R.string.settings_quran_why_body)
     val adaptiveWhy = stringResource(R.string.settings_adaptive_why_title) to
         stringResource(R.string.settings_adaptive_why_body)
     val packageName = androidx.compose.ui.platform.LocalContext.current.packageName
@@ -709,9 +722,9 @@ private fun SettingsMenuScreen(
                 )
                 // Scan mode: off = scan after the countdown (default, keeps the
                 // wait as friction); on = scan immediately, bypassing the wait.
-                // Hidden while math unlock is also on — immediate scan bypasses
-                // the overlay entirely, so it can't also host a math problem.
-                if (qrRegistered && !mathEnabled) {
+                // Hidden while math or Quran unlock is also on — immediate scan
+                // bypasses the overlay entirely, so it can't host those steps.
+                if (qrRegistered && !mathEnabled && !quranEnabled) {
                     ListItem(
                         headlineContent = {
                             Text(stringResource(R.string.settings_qr_skip_wait_title))
@@ -732,9 +745,12 @@ private fun SettingsMenuScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                } else if (qrRegistered && mathEnabled) {
+                } else if (qrRegistered && (mathEnabled || quranEnabled)) {
                     Text(
-                        text = stringResource(R.string.settings_qr_math_combo_note),
+                        text = stringResource(
+                            if (mathEnabled) R.string.settings_qr_math_combo_note
+                            else R.string.settings_qr_quran_combo_note
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -780,6 +796,41 @@ private fun SettingsMenuScreen(
                 if (nfcEnabled || qrEnabled) {
                     Text(
                         text = stringResource(R.string.settings_math_combo_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            HorizontalDivider()
+
+            // Quran reflection unlock (personal) — independent of math: alone it
+            // replaces the slide; with math on it runs after the math problem.
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_quran_title)) },
+                supportingContent = { Text(stringResource(R.string.settings_quran_desc)) },
+                trailingContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        WhyButton { whyDialog = quranWhy }
+                        Switch(checked = quranEnabled, onCheckedChange = onQuranEnabledChange)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (quranEnabled) {
+                SettingSlider(
+                    label = stringResource(R.string.settings_quran_read_seconds),
+                    value = quranReadSeconds,
+                    valueLabel = stringResource(R.string.unit_seconds, quranReadSeconds),
+                    valueRange = PreferencesDataStore.QURAN_READ_MIN_SECONDS.toFloat()..
+                        PreferencesDataStore.QURAN_READ_MAX_SECONDS.toFloat(),
+                    steps = PreferencesDataStore.QURAN_READ_MAX_SECONDS -
+                        PreferencesDataStore.QURAN_READ_MIN_SECONDS - 1,
+                    onValueChange = { onQuranReadSecondsChange(it.roundToInt()) },
+                )
+                if (mathEnabled) {
+                    Text(
+                        text = stringResource(R.string.settings_quran_combo_math_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),

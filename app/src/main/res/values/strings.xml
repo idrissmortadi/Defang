@@ -38,6 +38,9 @@
     <string name="gate_offline_suggestion">Do this instead: %1$s</string>
     <string name="gate_slide_hint">Slide to open</string>
     <string name="gate_open">Open</string>
+    <string name="gate_quran_reference" translatable="false">سورة %1$s • %2$s</string>
+    <string name="gate_quran_tafsir_label" translatable="false">التفسير الميسر</string>
+    <string name="gate_quran_read">Read for %1$d s</string>
     <string name="gate_wait_countdown">Wait %1$d s</string>
     <string name="gate_go_back">← Go back</string>
     <string name="gate_intent_post">Post something</string>
@@ -302,6 +305,15 @@
     <string name="gate_math_question" translatable="false">%1$s = ?</string>
     <string name="gate_math_wrong">Not quite — try again</string>
     <string name="settings_math_combo_note">Combined with NFC or QR — solving this opens the scanner/reader, not the app directly.</string>
+
+    <!-- Quran reflection unlock (personal) -->
+    <string name="settings_quran_title">Quran reflection unlock</string>
+    <string name="settings_quran_desc">Read a randomly chosen Quran verse and its simple tafsir (التفسير الميسر) for a while before opening, in place of the slide. Works for websites too. Can combine with math (solve first, then read) and NFC/QR (read, then scan or tap).</string>
+    <string name="settings_quran_read_seconds">Reading time</string>
+    <string name="settings_quran_why_title">Why a verse?</string>
+    <string name="settings_quran_why_body">Instead of a puzzle, the pause is a short reflection: one random ayah from the whole Quran with its simple tafsir, read for a few seconds before you can open. Offline, bundled in the app; no network is used.</string>
+    <string name="settings_quran_combo_math_note">Combined with the math problem unlock — solve the problem first, then read the verse before opening.</string>
+    <string name="settings_qr_quran_combo_note">Combined with the Quran unlock — scanning opens the reader after the countdown, not the app directly.</string>
 
     <!-- Adaptive gate threshold (issue #16) -->
     <string name="settings_adaptive_title">Adaptive threshold</string>

@@ -251,8 +251,11 @@ class GlobalSettingsViewModel @Inject constructor(
             if (on) {
                 prefs.setNfcUnlockEnabled(false)
                 // Immediate scan bypasses the overlay entirely, so it can't also
-                // host a math problem — force back to after-countdown if combined.
-                if (mathUnlockEnabled.value) prefs.setQrScanMode(QrScanMode.AFTER_COUNTDOWN)
+                // host the math problem or Quran reading step — force back to
+                // after-countdown if either is enabled.
+                if (mathUnlockEnabled.value || quranUnlockEnabled.value) {
+                    prefs.setQrScanMode(QrScanMode.AFTER_COUNTDOWN)
+                }
             }
         }
     }
@@ -292,6 +295,29 @@ class GlobalSettingsViewModel @Inject constructor(
 
     fun setMathDifficulty(level: Int) {
         viewModelScope.launch { prefs.setMathDifficulty(level) }
+    }
+
+    // ── Quran reflection unlock (personal) ───────────────────────────────────
+    val quranUnlockEnabled: StateFlow<Boolean> = prefs.quranUnlockEnabled.stateIn(
+        viewModelScope, SharingStarted.Eagerly, false
+    )
+    val quranReadSeconds: StateFlow<Int> = prefs.quranReadSeconds.stateIn(
+        viewModelScope, SharingStarted.Eagerly, PreferencesDataStore.QURAN_READ_DEFAULT_SECONDS
+    )
+
+    fun setQuranUnlockEnabled(on: Boolean) {
+        viewModelScope.launch {
+            prefs.setQuranUnlockEnabled(on)
+            // Immediate QR bypasses the overlay, so it can't also host the
+            // Quran reading step — keep the countdown if they're combined.
+            if (on && qrUnlockEnabled.value) {
+                prefs.setQrScanMode(QrScanMode.AFTER_COUNTDOWN)
+            }
+        }
+    }
+
+    fun setQuranReadSeconds(seconds: Int) {
+        viewModelScope.launch { prefs.setQuranReadSeconds(seconds) }
     }
 
     // ── Adaptive gate threshold (issue #16) ───────────────────────────────────
